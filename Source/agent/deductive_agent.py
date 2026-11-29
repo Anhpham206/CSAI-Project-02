@@ -284,10 +284,12 @@ class DeductiveAgent:
         self.encoder = encoder
         self.solver_factory = solver_factory
         self.trace_history: list[dict[str, Any]] = []
+        self._kb_cache: dict[str, Any] | None = None
 
     def reset_trace(self) -> None:
         """Xóa lịch sử suy luận để bắt đầu một màn chơi mới."""
         self.trace_history = []
+        self._kb_cache = None
 
     def reset(self) -> None:
         """Tương thích giao diện reset mà GameEngine và Web GUI sử dụng."""
@@ -523,6 +525,97 @@ class DeductiveAgent:
             return MOVE_PROVABLE
         return MOVE_CONTRADICTED
 
+    def _get_or_update_kb(
+        self,
+        public_state: dict[str, Any],
+        active_encoder: EncoderProtocol,
+    ) -> dict[str, Any]:
+        """
+        Lưu trữ và cập nhật tăng dần cơ sở tri thức (KB) vào `self._kb_cache`
+        để tái sử dụng cho các bước suy diễn tiếp theo, tránh mã hóa lại từ đầu.
+        """
+        encode_clue_fn = getattr(active_encoder, "encode_clue", None)
+        if not callable(encode_clue_fn) or "size" not in public_state:
+            return active_encoder.build_kb(public_state)
+
+        size = int(public_state["size"])
+        puzzle_id = public_state.get("puzzle_id")
+
+        known = dict(public_state.get("known_verdicts", {}))
+        if not known:
+            for coord, cell in public_state.get("cells", {}).items():
+                if cell.get("is_revealed") and cell.get("status") in (
+                    VERDICT_CRIMINAL,
+                    VERDICT_INNOCENT,
+                ):
+                    known[coord] = cell["status"]
+
+        revealed_clues = list(public_state.get("revealed_clues", []))
+        clue_owners = {
+            entry["owner_coord"]
+            for entry in revealed_clues
+            if isinstance(entry, dict) and entry.get("owner_coord") is not None
+        }
+
+        cache = self._kb_cache
+        if (
+            cache is None
+            or cache["puzzle_id"] != puzzle_id
+            or cache["size"] != size
+            or not cache["encoded_verdicts"].issubset(known.keys())
+            or not cache["encoded_clues"].issubset(clue_owners)
+        ):
+            cache = {
+                "puzzle_id": puzzle_id,
+                "size": size,
+                "clauses": [],
+                "seen_clauses": set(),
+                "encoded_verdicts": set(),
+                "encoded_clues": set(),
+                "next_aux": size * size + 1,
+            }
+            self._kb_cache = cache
+
+        def _append_clause(raw_clause: list[int]) -> None:
+            deduped = list(dict.fromkeys(raw_clause))
+            if not deduped or any(-x in deduped for x in deduped):
+                return
+            key = tuple(deduped)
+            if key not in cache["seen_clauses"]:
+                cache["seen_clauses"].add(key)
+                cache["clauses"].append(deduped)
+
+        for coord in sorted(known.keys() - cache["encoded_verdicts"], key=lambda c: coord_to_var(c, size)):
+            var_id = coord_to_var(coord, size)
+            _append_clause([var_id if known[coord] == VERDICT_CRIMINAL else -var_id])
+            cache["encoded_verdicts"].add(coord)
+
+        new_clues = [
+            entry
+            for entry in revealed_clues
+            if isinstance(entry, dict)
+            and entry.get("owner_coord") is not None
+            and entry["owner_coord"] not in cache["encoded_clues"]
+            and entry.get("clue") is not None
+        ]
+        for entry in sorted(new_clues, key=lambda x: coord_to_var(x["owner_coord"], size)):
+            clue = dict(entry["clue"])
+            clue["owner_coord"] = entry["owner_coord"]
+            item = encode_clue_fn(clue, size, cache["next_aux"])
+            cache["next_aux"] += int(item.get("num_aux_vars", 0))
+            for clause in item["clauses"]:
+                _append_clause(clause)
+            cache["encoded_clues"].add(entry["owner_coord"])
+
+        num_primary = size * size
+        num_aux = cache["next_aux"] - num_primary - 1
+        return {
+            "clauses": cache["clauses"],
+            "num_primary_vars": num_primary,
+            "num_aux_vars": num_aux,
+            "num_clauses": len(cache["clauses"]),
+        }
+
     def step(
         self,
         game_engine: GameEngineProtocol,
@@ -534,7 +627,7 @@ class DeductiveAgent:
 
         Quy trình:
           1. Lấy `public_state` từ `game_engine.get_public_state()`.
-          2. Gọi `encoder.build_kb(public_state)`.
+          2. Cập nhật tăng dần cơ sở tri thức KB từ `self._kb_cache`.
           3. Kiểm tra nhất quán KB (`solver.solve(clauses)`).
           4. Quét các ô còn úp theo thứ tự cố định row-major; dừng ngay tại ô đầu tiên
              chứng minh được (`CRIMINAL` hoặc `INNOCENT`).
@@ -546,7 +639,7 @@ class DeductiveAgent:
         step_num = len(self.trace_history) + 1
 
         public_state = game_engine.get_public_state()
-        kb_data = active_encoder.build_kb(public_state)
+        kb_data = self._get_or_update_kb(public_state, active_encoder)
         clauses: list[list[int]] = kb_data["clauses"]
         num_primary_vars = int(kb_data["num_primary_vars"])
         num_aux_vars = int(kb_data.get("num_aux_vars", 0))
