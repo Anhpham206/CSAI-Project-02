@@ -30,20 +30,18 @@ Hệ thống được thiết kế theo hướng phân tách rành mạch hai va
 ### Sơ đồ cấu trúc thư mục
 
 ```text
-Project2/
-├── docs/
-│   └── AI - Project 2.pdf          # Đề bài và yêu cầu chi tiết đồ án
+CSAI-Project-02/
 ├── Source/
-│   ├── main.py                     # Điểm khởi động chính của chương trình (GUI / CLI)
-│   ├── requirements.txt            # Danh sách các thư viện phụ trợ
+│   ├── main.py                     # Điểm khởi động chính của chương trình (Web GUI / CLI)
+│   ├── requirements.txt            # Danh sách các thư viện phụ trợ tùy chọn
 │   ├── README.md                   # Hướng dẫn chi tiết cách chạy mã nguồn
 │   ├── game/                       # Quản lý trạng thái và luật chơi (Game Engine)
 │   │   ├── __init__.py
-│   │   ├── board.py                # Biểu diễn bảng cờ, tọa độ và nhân vật
-│   │   └── engine.py               # Xử lý lật thẻ, kiểm tra phán quyết
+│   │   ├── board.py                # Biểu diễn bảng cờ, tọa độ, vùng manh mối và nhân vật
+│   │   ├── engine.py               # Xử lý lật thẻ, tách biệt dữ liệu ẩn, kiểm tra No-Guess
+│   │   └── fallback_agent.py       # Bộ suy luận dự phòng tuân thủ public_state
 │   ├── logic/                      # Biểu diễn tri thức và chuyển đổi CNF
 │   │   ├── __init__.py
-│   │   ├── clues.py                # Định nghĩa các mẫu gợi ý (FACT, SAME, EXACTLY, ...)
 │   │   ├── encoder.py              # Bộ chuyển đổi gợi ý sang các mệnh đề CNF
 │   │   └── evaluator.py            # Bộ đánh giá ngữ nghĩa trực tiếp cho từng gợi ý
 │   ├── solver/                     # Bộ giải DPLL SAT Solver tự cài đặt
@@ -52,15 +50,19 @@ Project2/
 │   ├── agent/                      # Tác tử suy luận tự động
 │   │   ├── __init__.py
 │   │   └── deductive_agent.py      # Vòng lặp suy luận, kiểm tra tính duy nhất, Hint
-│   ├── gui/                        # Giao diện người dùng
+│   ├── gui/                        # Giao diện người dùng (Web GUI thuần chuẩn Python)
 │   │   ├── __init__.py
-│   │   └── app.py                  # Giao diện đồ họa (hiển thị lưới, phán đoán, gợi ý)
+│   │   ├── app.py                  # ThreadingHTTPServer & REST API (/api/state, /api/verdict, ...)
+│   │   └── index.html              # Giao diện HTML/CSS/JS tự chứa (chạy offline)
 │   ├── experiments/                # Kịch bản thực nghiệm và đánh giá
 │   │   ├── __init__.py
-│   │   └── benchmark.py            # Đo đạc thời gian, số bước quay lui, số mệnh đề
+│   │   └── benchmark.py            # Đo đạc 6 nhóm chỉ số và xuất CSV
+│   ├── tools/
+│   │   └── validate_puzzles.py     # Công cụ kiểm chứng toàn diện bộ puzzle
 │   └── data/
-│       └── puzzles/                # Chứa các file câu đố mẫu (3x3, 4x4, 5x5)
-│           └── .gitkeep
+│       ├── csv/
+│       │   └── benchmark_results.csv # Kết quả thực nghiệm trên 19 màn chơi
+│       └── puzzles/                # 19 file câu đố JSON (3x3, 4x4, 5x5, biên)
 ├── .gitignore                      # Cấu hình bỏ qua các file tạm của Git
 └── README.md                       # Tài liệu tổng quan dự án
 ```
@@ -89,7 +91,7 @@ Chương trình hỗ trợ 6 mẫu gợi ý cơ bản:
 - `AT_LEAST(k, R)`: Ít nhất $k$ người trong vùng $R$ là Criminal ($\sum_{i \in R} C_i \ge k$).
 - `AT_MOST(k, R)`: Nhiều nhất $k$ người trong vùng $R$ là Criminal ($\sum_{i \in R} C_i \le k$).
 
-Ngoài ra, nhóm dự kiến bổ sung thêm ít nhất 2 dạng gợi ý mở rộng theo yêu cầu (như ràng buộc tính chẵn lẻ `PARITY`, so sánh số lượng giữa hai vùng hoặc ràng buộc liên thông).
+Ngoài ra, nhóm đã cài đặt thêm 4 mẫu gợi ý mở rộng (`PARITY`, `COMPARE`, `COMPOUND`, `CONNECTIVITY`) cùng 5 loại vùng mở rộng (`INTERSECTION`, `COMMON_NEIGHBORS`, `BOUNDARY`, `CORNERS`, `BETWEEN`).
 
 ### 3.3. Cơ chế suy luận (Entailment via SAT)
 
@@ -163,13 +165,13 @@ Các chỉ số được ghi nhận sau mỗi lượt giải gồm:
 
 ## 6. Phân công nhiệm vụ các thành viên
 
-| STT | Thành viên        | MSSV | Module phụ trách chính                                                              | Công việc đi kèm (Báo cáo / Sản phẩm)                                                                            |
-| :-: | :------------------ | :--: | :------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
-|  1  | **Trọng**    |      | **Game Engine & GUI** (`game/engine.py`, `gui/app.py`)                       | Quay & dựng Video Demo (5–10 phút); viết tài liệu `README.md`, `requirements.txt`                              |
-|  2  | **Toàn**     |      | **CNF Encoder & Clue Extensions** (`logic/encoder.py`, `logic/evaluator.py`) | Xây dựng bộ dữ liệu câu đố mẫu ($3\times3, 4\times4, 5\times5$); viết phần dẫn xuất CNF trong báo cáo   |
-|  3  | **Dũng**     |      | **DPLL SAT Solver** (`solver/dpll.py`)                                         | Cài đặt và tinh chỉnh thuật toán DPLL; viết phần mô tả thuật toán SAT trong báo cáo                       |
-|  4  | **Đức**     |      | **Deductive Logic Agent** (`agent/deductive_agent.py`)                         | Xây dựng Deduction Trace, Uniqueness Check, Hint; viết phần Problem Formulation & Agent                              |
-|  5  | **Đắc Anh** |      | **Benchmark & Experiment Pipeline** (`experiments/benchmark.py`)               | **Report Lead**: Tổng hợp và định dạng `Report.pdf`, vẽ biểu đồ thực nghiệm, phụ lục Generative AI |
+| STT | Thành viên        | MSSV     | Module phụ trách chính                                                              | Công việc đi kèm (Báo cáo / Sản phẩm)                                                                            |
+| :-: | :------------------ | :------: | :------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
+|  1  | **Nguyễn Minh Trọng** | 24120233 | **Game Engine & GUI** (`game/engine.py`, `gui/app.py`, `gui/index.html`)     | Quay & dựng Video Demo (5–10 phút); viết tài liệu `README.md`, `requirements.txt`                              |
+|  2  | **Lý Phương Toàn**    | 24120231 | **CNF Encoder & Clue Extensions** (`logic/encoder.py`, `logic/evaluator.py`) | Xây dựng bộ dữ liệu câu đố mẫu ($3\times3, 4\times4, 5\times5$); viết phần dẫn xuất CNF trong báo cáo   |
+|  3  | **Trần Võ Tấn Dũng**  | 24120291 | **DPLL SAT Solver** (`solver/dpll.py`)                                       | Cài đặt và tinh chỉnh thuật toán DPLL; viết phần mô tả thuật toán SAT trong báo cáo                       |
+|  4  | **Nguyễn Anh Đức**    | 24120289 | **Deductive Logic Agent** (`agent/deductive_agent.py`)                       | Xây dựng Deduction Trace, Uniqueness Check, Hint; viết phần Problem Formulation & Agent                              |
+|  5  | **Phạm Đắc Anh**      | 24120259 | **Benchmark & Experiment Pipeline** (`experiments/benchmark.py`)             | **Report Lead**: Tổng hợp và định dạng `Report.pdf`, vẽ biểu đồ thực nghiệm, phụ lục Generative AI |
 
 ### Chi tiết phân công công việc:
 
